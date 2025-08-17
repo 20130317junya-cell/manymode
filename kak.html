@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>フルモードサイト — 完全実装版（12色混色対応）</title>
+<style>
+  :root{
+    --bg:#0f1720;--panel:#111826;--text:#e6f0f6;--accent:#6ee7b7;--muted:#94a3b8;--btn:#1f2937;
+  }
+  *{box-sizing:border-box}
+  body,html{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP", sans-serif}
+  .wrap{display:grid;grid-template-columns:320px 1fr;gap:12px;padding:12px;min-height:100vh}
+  .panel{background:var(--panel);border-radius:12px;padding:12px;overflow:auto}
+  h2{margin:0 0 8px}
+  .mode-btn{width:100%;padding:10px 12px;margin:6px 0;border:0;border-radius:10px;background:var(--btn);color:var(--text);cursor:pointer;text-align:left}
+  .mode-btn.active{background:var(--accent);color:#012;font-weight:700}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .controls .row{margin:6px 0}
+  select,input,button{border:0;border-radius:8px;padding:8px 10px}
+  button{background:var(--accent);color:#012;cursor:pointer}
+  button.ghost{background:var(--btn);color:var(--text)}
+  label{font-size:14px;color:var(--muted)}
+  video{width:100%;max-height:55vh;background:#000;border-radius:12px}
+  canvas.preview{width:140px;height:140px;border-radius:10px;border:1px solid #1f2937}
+  .meter{height:10px;background:#1f2937;border-radius:6px;overflow:hidden}
+  .meter>i{display:block;height:100%;background:var(--accent);width:0%}
+  .swatch{width:56px;height:56px;border-radius:8px;border:1px solid #1f2937}
+  .kv{font-size:13px;color:var(--muted)}
+  #log{font-size:12px;line-height:1.4}
+  .pill{padding:2px 8px;border-radius:999px;background:#0b1220;color:#b9d4f0;font-size:12px;border:1px solid #213047}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+  .card{background:#0c131c;border:1px solid #1e2a3a;border-radius:12px;padding:10px}
+  .center-cross{position:absolute;inset:0;pointer-events:none}
+  .center-cross:before,.center-cross:after{content:"";position:absolute;background:rgba(255,255,255,.8)}
+  .center-cross:before{left:50%;top:calc(50% - 20px);width:2px;height:40px;transform:translateX(-1px)}
+  .center-cross:after{top:50%;left:calc(50% - 20px);height:2px;width:40px;transform:translateY(-1px)}
+  .cam-wrap{position:relative}
+  .tip{font-size:12px;color:#9fb0c6}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .section-title{margin-top:14px;margin-bottom:6px}
+  .recipe-list li{display:flex;justify-content:space-between;gap:8px}
+  .recipe-list small{color:#9fb0c6}
+  @media (max-width:960px){.wrap{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- 左パネル -->
+  <aside class="panel">
+    <h2>モード選択</h2>
+    <button class="mode-btn active" data-mode="normal">通常モード</button>
+    <button class="mode-btn" data-mode="paint">絵の具モード</button>
+    <button class="mode-btn" data-mode="meat">肉モード</button>
+    <button class="mode-btn" data-mode="ph">酸度判定モード</button>
+    <button class="mode-btn" data-mode="palette">配色モード</button>
+    <button class="mode-btn" data-mode="plants">植物モード</button>
+
+    <div class="controls">
+      <div class="section-title">カメラ設定</div>
+      <div class="row">
+        <select id="videoDevices" title="カメラ"></select>
+        <label class="pill"><input type="checkbox" id="mirror"> ミラー</label>
+      </div>
+      <div class="row">
+        <label>サンプル範囲
+          <select id="sampleSize">
+            <option value="5">小</option><option value="15" selected>中</option><option value="40">大</option>
+          </select>
+        </label>
+        <label>FPS
+          <select id="fps"><option>1</option><option>2</option><option selected>5</option><option>10</option></select>
+        </label>
+      </div>
+      <div class="row">
+        <button id="startAuto">自動開始</button>
+        <button id="stopAuto" class="ghost">停止</button>
+        <button id="snapBtn" class="ghost">スナップ</button>
+        <button id="speakBtn" class="ghost">音声ON</button>
+      </div>
+      <div class="tip">音声: Web Speech API / カメラ許可が必要です</div>
+    </div>
+
+    <div id="modeInfo" class="tip">モードを選択してください。</div>
+    <div class="section-title">ログ</div>
+    <div id="log" style="max-height:180px;overflow:auto;border:1px solid #1e2a3a;border-radius:8px;padding:8px;background:#0b121b"></div>
+  </aside>
+
+  <!-- 右パネル -->
+  <main class="panel">
+    <div class="cam-wrap">
+      <video id="video" autoplay playsinline></video>
+      <div class="center-cross"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div class="swatch" id="swatch"></div>
+      <div>
+        <div id="rgbHexHSV" class="kv">RGB: - / HEX: - / HSV: -</div>
+        <div class="meter" title="彩度(目安)"><i id="satBar"></i></div>
+      </div>
+    </div>
+
+    <div id="modePanel" class="section-title"></div>
+  </main>
+</div>
+
+<script>
+/* ======== 共通ユーティリティ ======== */
+const $ = s=>document.querySelector(s);
+const logEl = $('#log');
+function log(t){const p=document.createElement('div');p.textContent=`[${new Date().toLocaleTimeString()}] ${t}`; logEl.prepend(p);}
+
+let state={mode:'normal',mirror:false,stream:null,videoTrack:null,sampleSize:15,fps:5,autoTimer:null};
+const video=$('#video');
+const canvas=document.createElement('canvas');
+const ctx=canvas.getContext('2d');
+const swatch=$('#swatch');
+const synth=window.speechSynthesis;
+let voiceOn=false;
+
+$('#speakBtn').addEventListener('click',()=>{voiceOn=!voiceOn;$('#speakBtn').textContent=voiceOn?'音声OFF':'音声ON';log('音声 '+(voiceOn?'ON':'OFF'));});
+function speak(t){if(!voiceOn)return;if(synth.speaking)synth.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='ja-JP';synth.speak(u);}
+
+document.querySelectorAll('.mode-btn').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.mode-btn').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active'); state.mode=b.dataset.mode; renderModePanel(); log('モード: '+state.mode);
+}));
+
+async function listCameras(){
+  const sel=$('#videoDevices'); sel.innerHTML='';
+  try{
+    const devices=await navigator.mediaDevices.enumerateDevices();
+    devices.filter(d=>d.kind==='videoinput').forEach((v,i)=>{
+      const o=document.createElement('option'); o.value=v.deviceId; o.textContent=v.label||`カメラ${i+1}`; sel.appendChild(o);
+    });
+  }catch(e){console.warn(e);}
+}
+async function startCamera(id){
+  if(state.stream){state.stream.getTracks().forEach(t=>t.stop()); state.stream=null;}
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{deviceId:id?{exact:id}:undefined,width:{ideal:1280},height:{ideal:720}},audio:false});
+    state.stream=s; video.srcObject=s; state.videoTrack=s.getVideoTracks()[0];
+    await listCameras(); $('#videoDevices').value=state.videoTrack.getSettings().deviceId||'';
+    log('カメラ開始');
+  }catch(e){alert('カメラにアクセスできません: '+e.message);}
+}
+$('#videoDevices').addEventListener('change',()=>startCamera($('#videoDevices').value));
+$('#mirror').addEventListener('change',e=>{state.mirror=e.target.checked;video.style.transform=state.mirror?'scaleX(-1)':'none';});
+$('#snapBtn').addEventListener('click',()=>sampleAndProcess(true));
+$('#startAuto').addEventListener('click',()=>{stopAuto();const period=1000/Number($('#fps').value||5);state.fps=Number($('#fps').value||5);state.autoTimer=setInterval(()=>sampleAndProcess(false),period);log('自動開始');});
+$('#stopAuto').addEventListener('click',stopAuto);
+function stopAuto(){if(state.autoTimer){clearInterval(state.autoTimer);state.autoTimer=null;log('自動停止');}}
+$('#fps').addEventListener('change',()=>{if(state.autoTimer){$('#startAuto').click();}});
+$('#sampleSize').addEventListener('change',e=>state.sampleSize=Number(e.target.value));
+
+(async()=>{await listCameras();startCamera();})();
+
+function sampleAndProcess(force=false){
+  if(!state.stream)return;
+  const vw=video.videoWidth, vh=video.videoHeight; if(!vw||!vh) return;
+  const size=state.sampleSize; canvas.width=vw; canvas.height=vh; const cx=vw>>1, cy=vh>>1;
+  const sx=Math.max(0,cx-(size>>1)), sy=Math.max(0,cy-(size>>1));
+  const ictx=canvas.getContext('2d'); ictx.drawImage(video,0,0,vw,vh);
+  const img=ictx.getImageData(sx,sy,size,size); let r=0,g=0,b=0,cnt=0;
+  for(let i=0;i<img.data.length;i+=4){r+=img.data[i];g+=img.data[i+1];b+=img.data[i+2];cnt++;}
+  r=Math.round(r/cnt); g=Math.round(g/cnt); b=Math.round(b/cnt);
+  const hex=rgbToHex(r,g,b); const hsv=rgbToHsv(r,g,b);
+  updateSwatch(r,g,b,hex,hsv);
+  processMode(r,g,b,hex,hsv);
+  if(force){log('スナップ: '+hex);}
+}
+function updateSwatch(r,g,b,hex,hsv){
+  swatch.style.background=hex;
+  $('#rgbHexHSV').textContent=`RGB: ${r},${g},${b} / HEX: ${hex} / HSV: ${Math.round(hsv.h)}°,${Math.round(hsv.s*100)}%,${Math.round(hsv.v*100)}%`;
+  $('#satBar').style.width=Math.round(hsv.s*100)+'%';
+}
+function rgbToHex(r,g,b){return'#'+[r,g,b].map(x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();}
+function hexToRgb(hex){let m=hex.replace('#','');return{r:parseInt(m.substr(0,2),16),g:parseInt(m.substr(2,2),16),b:parseInt(m.substr(4,2),16)};}
+function rgbToHsv(r,g,b){r/=255;g/=255;b/=255;const max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min;let h=0,s=max===0?0:d/max,v=max;if(max!==min){switch(max){case r:h=(g-b)/d+(g<b?6:0);break;case g:h=(b-r)/d+2;break;case b:h=(r-g)/d+4;break;}h/=6;}return{h:h*360,s:s,v:v};}
+function parseSwatchRGB(){const text=$('#rgbHexHSV').textContent;const m=text.match(/RGB:\s(\d+),(\d+),(\d+)/);if(m)return{r:+m[1],g:+m[2],b:+m[3]};return null;}
+
+/* ======== 絵の具モード：12色フル対応 混色レシピ ======== */
+const PAINT_BASE_12 = {
+  "赤":[255,0,0],
+  "橙":[255,128,0],
+  "黄":[255,255,0],
+  "黄緑":[128,255,0],
+  "緑":[0,128,0],
+  "水色":[0,255,255],
+  "青":[0,0,255],
+  "紫":[128,0,128],
+  "ピンク":[255,182,193],
+  "茶":[128,64,0],
+  "白":[255,255,255],
+  "黒":[0,0,0]
+};
+// 投影勾配法（Projected Gradient Descent）で非負最小二乗近似
+function nnlsMix(targetRGB, base=PAINT_BASE_12, iters=1200, lr=0.003){
+  const keys=Object.keys(base);
+  const A = keys.map(k=>base[k]); // n x 3
+  // 重み初期値：ターゲットに近い色ほど少し大きめ
+  let w = new Array(keys.length).fill(0);
+  const dist = A.map(c=>Math.hypot(c[0]-targetRGB[0], c[1]-targetRGB[1], c[2]-targetRGB[2]));
+  const minD = Math.max(1e-6, Math.min(...dist));
+  for(let i=0;i<w.length;i++) w[i] = (minD/(dist[i]+1e-6)); // 近いほど大
+  // 反復
+  for(let t=0;t<iters;t++){
+    // 現在の合成色（重みを確率化）
+    let sumW = w.reduce((a,b)=>a+b,0);
+    if(sumW<=1e-9){ w[dist.indexOf(minD)]=1; sumW=1; }
+    const p = w.map(x=>x/sumW); // 比率
+    let mix=[0,0,0];
+    for(let i=0;i<A.length;i++){ mix[0]+=A[i][0]*p[i]; mix[1]+=A[i][1]*p[i]; mix[2]+=A[i][2]*p[i]; }
+    const err=[mix[0]-targetRGB[0], mix[1]-targetRGB[1], mix[2]-targetRGB[2]];
+    // 勾配（各色に対して誤差の方向）
+    for(let i=0;i<A.length;i++){
+      // d/dw_i ≈ (dmix/dp_i)*(dp_i/dw_i) を簡略化して符号を合わせる近似
+      const g = (A[i][0]-mix[0])*err[0] + (A[i][1]-mix[1])*err[1] + (A[i][2]-mix[2])*err[2];
+      w[i] -= lr * g;
+      if(w[i]<0) w[i]=0; // 非負制約
+    }
+  }
+  // 正規化 & 小さい寄与をカット
+  const sum = w.reduce((a,b)=>a+b,0)||1;
+  const ratios = w.map(x=>x/sum);
+  const result = [];
+  for(let i=0;i<keys.length;i++){
+    if(ratios[i]>=0.02){ // 2%以上を採用（UIで変えられる）
+      result.push({name:keys[i], ratio:ratios[i], rgb:PAINT_BASE_12[keys[i]]});
+    }
+  }
+  // 寄与が大きい順に
+  result.sort((a,b)=>b.ratio-a.ratio);
+  // 混合プレビュー色
+  let mix=[0,0,0], tot=0;
+  for(const r of result){mix[0]+=r.rgb[0]*r.ratio; mix[1]+=r.rgb[1]*r.ratio; mix[2]+=r.rgb[2]*r.ratio; tot+=r.ratio;}
+  if(tot>0){mix=mix.map(v=>Math.round(v/tot));}
+  return {mixRGB:mix, recipe:result};
+}
+
+/* ======== モード描画 ======== */
+function renderModePanel(){
+  const mp=$('#modePanel'); mp.innerHTML='';
+  if(state.mode==='normal'){
+    mp.innerHTML = `
+      <div class="grid">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;align-items:center">
+            <div class="pill">通常モード</div>
+            <button id="readColorBtn" class="ghost">色名を読み上げ</button>
+          </div>
+          <div class="tip">中央の十字に合わせた色を読み上げます（簡易）。</div>
+        </div>
+      </div>`;
+    $('#readColorBtn').addEventListener('click',()=>{
+      const rgb=parseSwatchRGB(); if(!rgb) return;
+      speak(`現在の色は、赤${rgb.r}、緑${rgb.g}、青${rgb.b}です`);
+    });
+
+  }else if(state.mode==='paint'){
+    mp.innerHTML = `
+      <div class="grid">
+        <div class="card">
+          <div class="row" style="justify-content:space-between">
+            <div class="pill">絵の具モード（12色完全対応）</div>
+            <button id="fromCam" class="ghost">ターゲット=カメラ中心</button>
+          </div>
+          <div class="row">
+            <input type="color" id="paintColor" value="#c89632" title="ターゲット色">
+            <button id="mixPaintBtn">レシピ生成</button>
+            <label class="pill">しきい値(%) <input type="number" id="cutoff" value="2" min="0" max="20" style="width:64px;margin-left:6px"></label>
+          </div>
+          <div class="row">
+            <canvas id="paintPreview" class="preview" width="140" height="140"></canvas>
+            <div style="flex:1">
+              <div class="kv">ターゲット: <span id="paintTargetHex">#C89632</span></div>
+              <ul id="paintRecipe" class="recipe-list" style="list-style:none;padding-left:0;margin:6px 0"></ul>
+              <div class="tip">※ 非負最小二乗近似で割合を算出。白/黒/茶なども必要に応じて入ります。</div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    const prev = $('#paintPreview').getContext('2d');
+    const updatePreview = (rgb)=>{prev.fillStyle=`rgb(${rgb[0]},${rgb[1]},${rgb[2]})`; prev.fillRect(0,0,140,140);};
+    updatePreview([200,150,50]);
+    $('#fromCam').addEventListener('click',()=>{
+      const rgb=parseSwatchRGB(); if(!rgb) return;
+      const hex=rgbToHex(rgb.r,rgb.g,rgb.b);
+      $('#paintColor').value=hex; $('#paintTargetHex').textContent=hex;
+      log('絵の具ターゲットをカメラ色に設定: '+hex);
+    });
+    $('#paintColor').addEventListener('input',e=>{
+      $('#paintTargetHex').textContent=e.target.value.toUpperCase();
+    });
+    $('#mixPaintBtn').addEventListener('click',()=>{
+      const hex = $('#paintColor').value; const t = hexToRgb(hex);
+      // しきい値反映（2〜20%推奨）
+      const cutoff = Math.max(0, Math.min(20, parseInt($('#cutoff').value||'2',10)))/100;
+      const res = nnlsMix([t.r,t.g,t.b], PAINT_BASE_12, 1400, 0.003);
+      // cutoff 再適用
+      const filtered = res.recipe.filter(r=>r.ratio>=cutoff);
+      const tot = filtered.reduce((a,b)=>a+b.ratio,0)||1;
+      filtered.forEach(r=>r.ratio=r.ratio/tot);
+      // 表示
+      const ul=$('#paintRecipe'); ul.innerHTML='';
+      filtered.forEach(r=>{
+        const li=document.createElement('li');
+        const chip=document.createElement('span');
+        chip.className='pill'; chip.style.background=`rgb(${r.rgb[0]},${r.rgb[1]},${r.rgb[2]})`; chip.style.color='#012';
+        chip.textContent=r.name;
+        const pct=document.createElement('small'); pct.textContent=Math.round(r.ratio*100)+'%';
+        li.appendChild(chip); li.appendChild(pct); ul.appendChild(li);
+      });
+      // プレビュー再計算
+      let mix=[0,0,0]; for(const r of filtered){mix[0]+=r.rgb[0]*r.ratio; mix[1]+=r.rgb[1]*r.ratio; mix[2]+=r.rgb[2]*r.ratio;}
+      mix = mix.map(x=>Math.round(x));
+      updatePreview(mix);
+      log('混色レシピ生成: '+filtered.map(r=>`${r.name}${Math.round(r.ratio*100)}%`).join(' + '));
+    });
+
+  }else if(state.mode==='meat'){
+    mp.innerHTML = `
+      <div class="grid">
+        <div class="card">
+          <div class="pill">肉モード（手順付きタイムライン）</div>
+          <div class="row">
+            <label>肉種類
+              <select id="meatType"><option>牛ステーキ</option><option>豚ロース</option><option>鶏もも</option></select>
+            </label>
+            <label>厚さ(cm) <input type="number" id="meatThickness" value="2.5" min="0.5" step="0.1" style="width:80px"></label>
+            <label>火力
+              <select id="meatPower"><option>弱</option><option selected>中</option><option>強</option></select>
+            </label>
+            <button id="startCook">開始</button>
+          </div>
+          <div id="meatPlan" class="kv"></div>
+          <div id="meatSteps" class="kv" style="margin-top:6px"></div>
+        </div>
+      </div>`;
+    $('#startCook').addEventListener('click',()=>{
+      const type=$('#meatType').value; const thick=parseFloat($('#meatThickness').value||'2'); const power=$('#meatPower').value;
+      // 基本時間（片面あたり秒）
+      let basePerSide = (type==='牛ステーキ')? 55 : (type==='豚ロース')? 45 : 40; // 厚さ1cm基準
+      let sec = basePerSide * thick * 2; // 両面
+      if(power==='弱') sec*=1.2; else if(power==='強') sec*=0.85;
+      const rest= Math.max(60, Math.round(25*thick)); // 休ませ
+      $('#meatPlan').textContent=`目安合計: 約 ${Math.round(sec)+rest} 秒（焼き ${Math.round(sec)} 秒 + 休ませ ${rest} 秒）`;
+
+      // タイムライン生成
+      const side = Math.round(sec/2);
+      const steps = [
+        {t:0, label:'下準備', action:'常温に戻す・水分を拭く・塩こしょう'},
+        {t:1, label:'加熱開始', action:`油/バター投入（${power}火力）`},
+        {t:5, label:'面1投入', action:`面1を${side}秒焼く（触らない）`},
+        {t:5+side, label:'返す', action:`面2を${side}秒焼く（必要ならバター追加）`},
+        {t:5+sec, label:'休ませ', action:`アルミで包んで${rest}秒休ませる`},
+        {t:5+sec+rest, label:'提供', action:`カットして提供 / 仕上げ塩`}
+      ];
+      const cont=$('#meatSteps'); cont.innerHTML='';
+      steps.forEach(s=>{
+        const p=document.createElement('div');
+        p.innerHTML=`<span class="pill">${fmtTime(s.t)}</span> <strong>${s.label}</strong> — ${s.action}`;
+        cont.appendChild(p);
+      });
+      // アラーム（ブラウザ通知 & 音声）
+      let idx=0; const startAt=Date.now();
+      function tick(){
+        if(idx>=steps.length) return;
+        const now=Date.now(); const elapsed=Math.floor((now-startAt)/1000);
+        if(elapsed>=steps[idx].t){
+          const msg=`${steps[idx].label}: ${steps[idx].action}`;
+          log('アラーム: '+msg); speak(msg);
+          idx++; if(idx<steps.length) setTimeout(tick, 200); // 次へ
+        }else{
+          setTimeout(tick, 300);
+        }
+      }
+      tick();
+    });
+    function fmtTime(sec){const m=Math.floor(sec/60), s=sec%60; return `${m}:${String(s).padStart(2,'0')}`;}
+
+  }else if(state.mode==='ph'){
+    mp.innerHTML = `
+      <div class="grid">
+        <div class="card">
+          <div class="pill">酸度判定モード</div>
+          <div class="row">
+            <label>試薬
+              <select id="phReagent"><option>リトマス紙</option><option>BTB</option><option>PH測定液</option></select>
+            </label>
+            <button id="phCheck">判定</button>
+          </div>
+          <div id="phResult" class="kv"></div>
+          <div class="tip">※ 登録済みの色域で簡易判定（カメラ中心色）。照明条件にご注意ください。</div>
+        </div>
+      </div>`;
+    $('#phCheck').addEventListener('click',()=>{
+      const reagent=$('#phReagent').value; const rgb=parseSwatchRGB(); if(!rgb) return;
+      let val='中性', detail='';
+      if(reagent==='リトマス紙'){
+        if(rgb.b>180 && rgb.r<120) val='酸性', detail='青→赤系';
+        else if(rgb.r>180 && rgb.b<120) val='アルカリ性', detail='赤→青系';
+      }else if(reagent==='BTB'){
+        if(rgb.r>180 && rgb.g<120) val='酸性', detail='黄→橙/赤寄り';
+        else if(rgb.b>160) val='アルカリ性', detail='青寄り';
+      }else{
+        // 簡易ルール（例）
+        const hue = rgbToHsv(rgb.r,rgb.g,rgb.b).h;
+        if(hue<60) val='酸性'; else if(hue>180) val='アルカリ性'; else val='中性';
+      }
+      $('#phResult').textContent=`判定: ${val}（${detail}）`; speak(`判定は${val}です`);
+    });
+
+  }else if(state.mode==='palette'){
+    mp.innerHTML = `
+      <div class="grid">
+        <div class="card">
+          <div class="pill">配色モード（シーン別）</div>
+          <div class="row">
+            <label>シーン
+              <select id="scene"><option>カジュアル</option><option>ビジネス</option><option>フォーマル</option><option>デート</option></select>
+            </label>
+            <label>トップス <input type="color" id="topColor" value="#3b82f6"></label>
+            <label>ボトムス <input type="color" id="bottomColor" value="#111827"></label>
+            <label>アクセ数 <input type="number" id="accNum" value="1" min="0" max="5" style="width:70px"></label>
+            <button id="paletteCheck">判定</button>
+          </div>
+          <div id="paletteResult" class="kv"></div>
+        </div>
+      </div>`;
+    $('#paletteCheck').addEventListener('click',()=>{
+      const scene=$('#scene').value, top=$('#topColor').value, bottom=$('#bottomColor').value, acc=+$('#accNum').value;
+      // 簡易評価：コントラストと補色度
+      const t=hexToRgb(top), b=hexToRgb(bottom);
+      const h1=rgbToHsv(t.r,t.g,t.b).h, h2=rgbToHsv(b.r,b.g,b.b).h;
+      const hueDiff=Math.min(Math.abs(h1-h2), 360-Math.abs(h1-h2));
+      let score=80 - Math.abs(120-hueDiff)/120*30; // 120°付近が高得点
+      score -= Math.max(0, acc-2)*5; // アクセ多すぎ減点
+      score=Math.round(Math.max(30, Math.min(95, score)));
+      const advice = (hueDiff>140||hueDiff<40)?'差し色を1点追加すると締まります':'バランス良好。素材差で立体感を';
+      $('#paletteResult').textContent=`スコア ${score}/100 — ${advice}`;
+      speak(`スコアは${score}点です`);
+    });
+
+  }else if(state.mode==='plants'){
+    mp.innerHTML = `
+      <div class="grid">
+        <div class="card">
+          <div class="pill">植物モード</div>
+          <div class="row">
+            <button id="plantCheck" class="ghost">花/葉の色を解析</button>
+            <label>テーマ
+              <select id="plantTheme"><option>花束</option><option>寄せ植え</option></select>
+            </label>
+          </div>
+          <div id="plantResult" class="kv"></div>
+          <div class="tip">中心色に合わせて相性の良い色（補色/類似/アクセント）を提案します。</div>
+        </div>
+      </div>`;
+    $('#plantCheck').addEventListener('click',()=>{
+      const rgb=parseSwatchRGB(); if(!rgb) return;
+      const hsv=rgbToHsv(rgb.r,rgb.g,rgb.b); const hue=hsv.h;
+      const comp=(h=>((h+180)%360)); const near1=(h=>((h+30)%360)); const near2=(h=>((h+330)%360));
+      const rec = [
+        {label:'メイン', h:Math.round(hue)},
+        {label:'補色', h:Math.round(comp(hue))},
+        {label:'類似1', h:Math.round(near1(hue))},
+        {label:'類似2', h:Math.round(near2(hue))}
+      ];
+      $('#plantResult').innerHTML = '提案色相(H°): ' + rec.map(x=>`${x.label}${x.h}`).join(' / ');
+      speak('植物の配色を提案します');
+    });
+  }
+}
+function processMode(r,g,b,hex,hsv){/* 各モードのリアルタイム処理が必要ならここに */}
+
+/* 初期描画 */
+renderModePanel();
+</script>
+</body>
+</html>
